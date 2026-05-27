@@ -1,6 +1,6 @@
 import sys
-from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
-from PySide6.QtGui import QIcon, QAction, QStyle
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QStyle
+from PySide6.QtGui import QIcon, QAction
 
 def main():
     # 1. Initialize the Qt Application Context
@@ -15,7 +15,7 @@ def main():
     # Use a built-in standard Qt icon (a computer icon) just for this test
     standard_icon = app.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
     tray_icon.setIcon(standard_icon)
-    tray_icon.setToolTip("Joplin TTS Reader")
+    tray_icon.setToolTip("Copy That")
 
     # 3. Create the Right-Click Context Menu
     menu = QMenu()
