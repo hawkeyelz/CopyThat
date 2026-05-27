@@ -1,1 +1,17 @@
+# Virtual environment
 .venv/
+
+# Python runtime artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Audio playback temporary files
+.pytest_cache/
+
+# User-specific application state (from your script's paths)
+# Ignore these if they are generated inside the repo folder
+*-last.mp3
+*-last.txt
+*.pid
