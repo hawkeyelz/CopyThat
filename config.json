@@ -1,5 +1,5 @@
 {
-    "model": "kokoro",
-    "default_voice": "bm_v0george",
-    "kokoro_url": "http://localhost:7665/v1/audio/speech"
+    "KOKORO_URL": "http://localhost",
+    "KOKORO_PORT": "7665",
+    "DEFAULT_VOICE": "af_bella"
 }

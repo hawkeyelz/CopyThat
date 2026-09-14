@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
 """
-Joplin TTS - Kokoro Hotkey Reader
-
-Hotkeys (KDE System Settings > Custom Shortcuts):
-  Ctrl+Alt+R → python3 clipboard_tts.py read
-    - Playing + new clipboard text → stop current, read new
-    - Playing + no new text        → stop
-    - Not playing + clipboard text → read it
-    - Not playing + no clipboard   → replay last
-  Ctrl+Alt+S → python3 clipboard_tts.py stop
-    - Hard stop, no questions asked
-  Ctrl+Alt+V → python3 clipboard_tts.py switch
-    - Cycle to next voice
+Joplin TTS - Kokoro Hotkey Reader (Wayland compatible)
 """
 
 import subprocess
@@ -28,10 +17,10 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = SCRIPT_DIR / "config.json"
 
-# Set hardcoded fallbacks in case the config file is missing
 KOKORO_URL = "http://localhost:7665/v1/audio/speech"
 MODEL_NAME = "kokoro"
 DEFAULT_VOICE = "af_heart"
+VOICES = ["af_heart", "af_bella", "af_nicole", "am_adam", "am_michael", "bf_emma"]
 
 if CONFIG_FILE.exists():
     try:
@@ -40,8 +29,10 @@ if CONFIG_FILE.exists():
             KOKORO_URL = config_data.get("kokoro_url", KOKORO_URL)
             MODEL_NAME = config_data.get("model", MODEL_NAME)
             DEFAULT_VOICE = config_data.get("default_voice", DEFAULT_VOICE)
+            if "voices" in config_data:
+                VOICES = config_data["voices"]
     except (json.JSONDecodeError, KeyError):
-        pass # Fall back to defaults if JSON is corrupt
+        pass
 
 # ── Settings ──────────────────────────────────────────────────────────────────
 VOICE_FILE  = os.path.expanduser("~/.config/clipboard-tts-voice")
@@ -81,7 +72,10 @@ def save_pid(pid):
 
 def clear_pid():
     if os.path.exists(PID_FILE):
-        os.unlink(PID_FILE)
+        try:
+            os.unlink(PID_FILE)
+        except OSError:
+            pass
 
 def get_saved_pid():
     if os.path.exists(PID_FILE):
@@ -99,7 +93,7 @@ def is_playing():
     try:
         os.kill(pid, 0)
         return True
-    except ProcessLookupError:
+    except OSError:
         clear_pid()
         return False
 
@@ -115,16 +109,16 @@ def get_last_text():
             return f.read().strip()
     return None
 
-# ── Clipboard ─────────────────────────────────────────────────────────────────
+# ── Clipboard (Wayland) ───────────────────────────────────────────────────────
 
 def get_clipboard_text():
     try:
         result = subprocess.run(
-            ["xclip", "-selection", "clipboard", "-o"],
+            ["wl-paste", "--no-newline"],
             capture_output=True, text=True, check=True
         )
         return result.stdout.strip()
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, FileNotFoundError):
         return None
 
 # ── Playback ──────────────────────────────────────────────────────────────────
@@ -133,22 +127,22 @@ def stop_playback(notify_user=True):
     pid = get_saved_pid()
     if pid:
         try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
             pass
         clear_pid()
+    subprocess.run(["pkill", "-9", "-f", "clipboard_tts.py"], check=False)
     if notify_user:
         notify("Joplin TTS", "Stopped")
 
 def play_file(path):
     """Play an audio file and block until done."""
-    save_pid(os.getpid())
     try:
         pygame.mixer.init()
         pygame.mixer.music.load(path)
         pygame.mixer.music.play()
         while pygame.mixer.music.get_busy():
-            time.sleep(0.1)
+            pygame.time.Clock().tick(10)
     except Exception:
         pass
     finally:
@@ -158,6 +152,7 @@ def play_file(path):
 def speak(text, voice):
     if not text:
         notify("Joplin TTS", "Nothing to read")
+        clear_pid()
         return
 
     preview = text[:60] + "..." if len(text) > 60 else text
@@ -167,7 +162,7 @@ def speak(text, voice):
         response = requests.post(
             KOKORO_URL,
             json={
-                "model": "kokoro",
+                "model": MODEL_NAME,
                 "input": text,
                 "voice": voice,
                 "speed": SPEED,
@@ -178,6 +173,7 @@ def speak(text, voice):
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
         notify("Joplin TTS Error", str(e))
+        clear_pid()
         return
 
     os.makedirs(os.path.dirname(LAST_TMP), exist_ok=True)
@@ -195,21 +191,13 @@ def notify(title, message):
 # ── Commands ──────────────────────────────────────────────────────────────────
 
 def cmd_read():
-    clipboard = get_clipboard_text()
-    last      = get_last_text()
-    playing   = is_playing()
-
-    if playing:
+    if is_playing():
         stop_playback(notify_user=False)
-        if clipboard and clipboard != last:
-            # New text on clipboard — stop and read it
-            speak(clipboard, get_current_voice())
-        else:
-            # Nothing new — just stop
-            notify("Joplin TTS", "Stopped")
         return
 
-    # Not playing
+    save_pid(os.getpid())
+
+    clipboard = get_clipboard_text()
     if clipboard:
         speak(clipboard, get_current_voice())
     elif os.path.exists(LAST_TMP):
@@ -217,17 +205,15 @@ def cmd_read():
         play_file(LAST_TMP)
     else:
         notify("Joplin TTS", "Nothing to read")
+        clear_pid()
 
 def cmd_stop():
-    """Hard stop — Ctrl+Alt+S"""
-    if is_playing():
-        stop_playback(notify_user=True)
-    else:
-        notify("Joplin TTS", "Nothing playing")
+    stop_playback(notify_user=True)
 
 def cmd_switch():
     voice = next_voice()
     notify("Joplin TTS", f"Voice: {voice}")
+    save_pid(os.getpid())
     speak(f"Switched to {voice.replace('_', ' ')}", voice)
 
 def cmd_list():
