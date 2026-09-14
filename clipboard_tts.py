@@ -37,6 +37,7 @@ if CONFIG_FILE.exists():
 # ── Settings ──────────────────────────────────────────────────────────────────
 VOICE_FILE  = os.path.expanduser("~/.config/clipboard-tts-voice")
 PID_FILE    = os.path.expanduser("~/.config/clipboard-tts.pid")
+PAUSE_FILE  = os.path.expanduser("~/.config/clipboard-tts.paused")
 LAST_TMP    = os.path.expanduser("~/.config/clipboard-tts-last.mp3")
 LAST_TEXT   = os.path.expanduser("~/.config/clipboard-tts-last.txt")
 SPEED       = 1.0
@@ -76,6 +77,25 @@ def clear_pid():
             os.unlink(PID_FILE)
         except OSError:
             pass
+    clear_pause_state()
+
+def clear_pause_state():
+    if os.path.exists(PAUSE_FILE):
+        try:
+            os.unlink(PAUSE_FILE)
+        except OSError:
+            pass
+
+def set_pause_state(paused=True):
+    if paused:
+        os.makedirs(os.path.dirname(PAUSE_FILE), exist_ok=True)
+        with open(PAUSE_FILE, "w") as f:
+            f.write("1")
+    else:
+        clear_pause_state()
+
+def is_paused():
+    return os.path.exists(PAUSE_FILE)
 
 def get_saved_pid():
     if os.path.exists(PID_FILE):
@@ -141,7 +161,18 @@ def play_file(path):
         pygame.mixer.init()
         pygame.mixer.music.load(path)
         pygame.mixer.music.play()
-        while pygame.mixer.music.get_busy():
+
+        def handle_pause(signum, frame):
+            pygame.mixer.music.pause()
+
+        def handle_resume(signum, frame):
+            pygame.mixer.music.unpause()
+
+        # Wire up custom signal handlers for pause/resume commands
+        signal.signal(signal.SIGUSR1, handle_pause)
+        signal.signal(signal.SIGUSR2, handle_resume)
+
+        while pygame.mixer.music.get_busy() or is_paused():
             pygame.time.Clock().tick(10)
     except Exception:
         pass
@@ -207,6 +238,21 @@ def cmd_read():
         notify("Joplin TTS", "Nothing to read")
         clear_pid()
 
+def cmd_pause():
+    pid = get_saved_pid()
+    if not pid or not is_playing():
+        notify("Joplin TTS", "Nothing is playing")
+        return
+
+    if is_paused():
+        os.kill(pid, signal.SIGUSR2)
+        set_pause_state(False)
+        notify("Joplin TTS", "Resumed")
+    else:
+        set_pause_state(True)
+        os.kill(pid, signal.SIGUSR1)
+        notify("Joplin TTS", "Paused")
+
 def cmd_stop():
     stop_playback(notify_user=True)
 
@@ -230,6 +276,8 @@ if __name__ == "__main__":
 
     if command == "read":
         cmd_read()
+    elif command == "pause":
+        cmd_pause()
     elif command == "stop":
         cmd_stop()
     elif command == "switch":
